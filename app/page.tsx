@@ -3,12 +3,18 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@supabase/supabase-js";
-import { Store, User, Lock, LogIn } from "lucide-react";
+import { Store, User, Lock, LogIn, AlertCircle } from "lucide-react";
 
 // Inicializamos Supabase
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
 const supabase = createClient(supabaseUrl, supabaseKey);
+
+const CREDENCIALES_PRUEBA = [
+  { rol: "Admin", correo: "admin@escom.mx", pass: "admin123" },
+  { rol: "Cajero", correo: "cajero@escom.mx", pass: "caja123" },
+  { rol: "Cliente", correo: "cliente@gmail.com", pass: "cliente123" },
+];
 
 export default function LoginPage() {
   const [correo, setCorreo] = useState("");
@@ -22,19 +28,25 @@ export default function LoginPage() {
     setErrorMensaje("");
     setCargando(true);
 
-    // Consultamos la tabla de usuarios falsos
+    // Consultamos la tabla de usuarios en Supabase
     const { data, error } = await supabase
       .from("usuarios_mock")
       .select("*")
-      .eq("correo", correo)
+      .eq("correo", correo.trim())
       .eq("password", password)
-      .single(); // single() porque solo esperamos 1 usuario
+      .single();
 
     if (error || !data) {
       setErrorMensaje("Credenciales incorrectas. Revisa el correo o la contraseña.");
       setCargando(false);
       return;
     }
+
+    // Guardamos la sesión para que /cliente reconozca el correo automáticamente
+    localStorage.setItem(
+      "usuario_sesion",
+      JSON.stringify({ email: data.correo, rol: data.rol })
+    );
 
     // Redirección basada en el rol del usuario
     if (data.rol === "admin") {
@@ -46,70 +58,83 @@ export default function LoginPage() {
     }
   };
 
+  const autocompletar = (emailPrueba: string, passPrueba: string) => {
+    setCorreo(emailPrueba);
+    setPassword(passPrueba);
+    setErrorMensaje("");
+  };
+
   return (
     <main className="min-h-screen flex items-center justify-center bg-stone-100 p-4">
-      <div className="w-full max-w-md bg-white rounded-2xl shadow-xl overflow-hidden">
+      <div className="w-full max-w-md bg-white rounded-2xl shadow-xl border border-stone-200 overflow-hidden">
         
         {/* Cabecera del Login */}
-        <div className="bg-fuchsia-900 px-6 py-8 text-center">
-          <div className="mx-auto w-16 h-16 bg-white/20 rounded-full flex items-center justify-center mb-4 backdrop-blur-sm">
-            <Store className="h-8 w-8 text-white" />
+        <div className="bg-gradient-to-r from-stone-950 via-stone-900 to-stone-950 px-6 py-8 text-center border-b border-amber-500/20">
+          <div className="mx-auto w-14 h-14 bg-amber-500/20 text-amber-400 rounded-full flex items-center justify-center mb-4">
+            <Store className="h-7 w-7" />
           </div>
-          <h1 className="text-2xl font-bold text-white">Sistema de Restaurante</h1>
-          <p className="text-fuchsia-200 mt-1 text-sm">Módulo de Promociones y Lealtad</p>
+          <h1 className="text-2xl font-bold text-white tracking-tight">Sistema de Restaurante</h1>
+          <p className="text-amber-200/80 mt-1 text-sm">Módulo de Promociones y Lealtad</p>
         </div>
 
         {/* Formulario */}
-        <div className="p-8">
-          <h2 className="text-xl font-bold text-stone-900 mb-6 text-center">Iniciar Sesión</h2>
+        <div className="p-6 sm:p-8">
+          <h2 className="text-lg font-bold text-stone-900 mb-6 text-center">Iniciar Sesión</h2>
           
-          <form onSubmit={manejarLogin} className="space-y-5">
+          <form onSubmit={manejarLogin} className="space-y-4">
             <div>
-              <label className="block text-sm font-medium text-stone-700 mb-1">Correo Electrónico</label>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-stone-600 mb-1.5">
+                Correo Electrónico
+              </label>
               <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                  <User className="h-5 w-5 text-stone-400" />
+                  <User className="h-4 w-4 text-stone-400" />
                 </div>
-                <input 
-                  type="email" 
+                <input
+                  type="email"
                   required
                   value={correo}
                   onChange={(e) => setCorreo(e.target.value)}
-                  className="block w-full pl-10 pr-3 py-2 border border-stone-300 rounded-lg focus:ring-2 focus:ring-fuchsia-600 focus:border-transparent outline-none text-stone-900"
+                  className="block w-full pl-10 pr-3 py-2.5 border border-stone-300 rounded-xl focus:border-amber-500 focus:ring-2 focus:ring-amber-500/30 outline-none text-sm text-stone-900 transition bg-white"
                   placeholder="ejemplo@escom.mx"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-stone-700 mb-1">Contraseña</label>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-stone-600 mb-1.5">
+                Contraseña
+              </label>
               <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                  <Lock className="h-5 w-5 text-stone-400" />
+                  <Lock className="h-4 w-4 text-stone-400" />
                 </div>
-                <input 
-                  type="password" 
+                <input
+                  type="password"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="block w-full pl-10 pr-3 py-2 border border-stone-300 rounded-lg focus:ring-2 focus:ring-fuchsia-600 focus:border-transparent outline-none text-stone-900"
+                  className="block w-full pl-10 pr-3 py-2.5 border border-stone-300 rounded-xl focus:border-amber-500 focus:ring-2 focus:ring-amber-500/30 outline-none text-sm text-stone-900 transition bg-white"
                   placeholder="••••••••"
                 />
               </div>
             </div>
 
             {errorMensaje && (
-              <div className="p-3 bg-rose-50 text-rose-700 text-sm rounded-lg border border-rose-100 text-center">
-                {errorMensaje}
+              <div className="flex items-center gap-2 p-3 bg-rose-50 text-rose-700 text-xs font-medium rounded-xl border border-rose-200">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{errorMensaje}</span>
               </div>
             )}
 
             <button
               type="submit"
               disabled={cargando}
-              className="w-full flex justify-center items-center gap-2 bg-fuchsia-800 hover:bg-fuchsia-900 text-white font-semibold py-3 px-4 rounded-lg transition disabled:opacity-70 disabled:cursor-not-allowed"
+              className="w-full mt-2 flex justify-center items-center gap-2 bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold py-3 px-4 rounded-xl shadow-sm transition active:scale-[0.99] disabled:opacity-70 disabled:cursor-not-allowed"
             >
-              {cargando ? 'Verificando...' : (
+              {cargando ? (
+                "Verificando..."
+              ) : (
                 <>
                   Entrar al sistema <LogIn className="h-4 w-4" />
                 </>
@@ -117,19 +142,25 @@ export default function LoginPage() {
             </button>
           </form>
 
-          {/* Credenciales de prueba para el video */}
-          <div className="mt-8 pt-6 border-t border-stone-200">
-            <p className="text-xs text-stone-500 font-semibold mb-3 uppercase tracking-wider text-center">Credenciales de prueba</p>
-            <div className="grid grid-cols-1 gap-2 text-xs text-stone-600">
-              <div className="bg-stone-50 p-2 rounded border flex justify-between">
-                <span><b>Admin:</b> admin@escom.mx</span> <span>admin123</span>
-              </div>
-              <div className="bg-stone-50 p-2 rounded border flex justify-between">
-                <span><b>Cajero:</b> cajero@escom.mx</span> <span>caja123</span>
-              </div>
-              <div className="bg-stone-50 p-2 rounded border flex justify-between">
-                <span><b>Cliente:</b> cliente@gmail.com</span> <span>cliente123</span>
-              </div>
+          {/* Credenciales de prueba (clic para autocompletar) */}
+          <div className="mt-7 pt-5 border-t border-stone-200">
+            <p className="text-xs text-stone-400 font-semibold mb-3 uppercase tracking-wider text-center">
+              Credenciales de prueba
+            </p>
+            <div className="grid grid-cols-1 gap-2 text-xs">
+              {CREDENCIALES_PRUEBA.map((c) => (
+                <button
+                  key={c.rol}
+                  type="button"
+                  onClick={() => autocompletar(c.correo, c.pass)}
+                  className="w-full bg-stone-50 hover:bg-amber-50/60 hover:border-amber-400 px-3.5 py-2.5 rounded-xl border border-stone-200 flex justify-between items-center transition"
+                >
+                  <span className="text-stone-700">
+                    <b className="text-stone-900">{c.rol}:</b> {c.correo}
+                  </span>
+                  <span className="font-mono text-stone-500">{c.pass}</span>
+                </button>
+              ))}
             </div>
           </div>
 
