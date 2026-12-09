@@ -24,6 +24,16 @@ type EstadoFidelidad = {
   cupon: { codigo: string; tipo: string; valor: number } | null;
 };
 
+const obtenerFechaLocalHoy = () => {
+  const ahora = new Date();
+  const year = ahora.getFullYear();
+  const month = String(ahora.getMonth() + 1).padStart(2, "0");
+  const day = String(ahora.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
+const normalizarFecha = (fecha?: string | null) => (fecha ? fecha.slice(0, 10) : null);
+
 export default function CajeroPage() {
   const router = useRouter();
   const [carrito, setCarrito] = useState<ItemCarrito[]>([]);
@@ -140,9 +150,11 @@ export default function CajeroPage() {
     setCargandoCupon(true);
     setMensajeCupon({ texto: "", tipo: "" });
 
+    const hoy = obtenerFechaLocalHoy();
+
     const { data: cuponData } = await supabase
       .from("cupon")
-      .select("id, codigo, promocion(nombre, tipo, valor, activa)")
+      .select("id, codigo, promocion(nombre, tipo, valor, activa, fecha_inicio, fecha_fin)")
       .ilike("codigo", texto)
       .single();
 
@@ -152,6 +164,25 @@ export default function CajeroPage() {
         : cuponData.promocion;
 
       if (promo) {
+        const inicio = normalizarFecha(promo.fecha_inicio);
+        const fin = normalizarFecha(promo.fecha_fin);
+
+        if (fin && hoy > fin) {
+          setMensajeCupon({ texto: "Este cupón ya venció y no puede aplicarse.", tipo: "error" });
+          setDescuentoAplicado(null);
+          setCuponIdUsado(null);
+          setCargandoCupon(false);
+          return;
+        }
+
+        if (inicio && hoy < inicio) {
+          setMensajeCupon({ texto: "Este cupón aún no está vigente.", tipo: "error" });
+          setDescuentoAplicado(null);
+          setCuponIdUsado(null);
+          setCargandoCupon(false);
+          return;
+        }
+
         setDescuentoAplicado(promo);
         setCuponIdUsado(cuponData.id);
         setMensajeCupon({ texto: `¡Cupón ${cuponData.codigo} aplicado con éxito!`, tipo: "exito" });
@@ -172,9 +203,22 @@ export default function CajeroPage() {
       setDescuentoAplicado(null);
       setCuponIdUsado(null);
     } else {
-      setDescuentoAplicado(data);
-      setCuponIdUsado(null);
-      setMensajeCupon({ texto: "¡Promoción aplicada con éxito!", tipo: "exito" });
+      const inicio = normalizarFecha(data.fecha_inicio);
+      const fin = normalizarFecha(data.fecha_fin);
+
+      if (fin && hoy > fin) {
+        setMensajeCupon({ texto: "Esta promoción ya venció y no puede aplicarse.", tipo: "error" });
+        setDescuentoAplicado(null);
+        setCuponIdUsado(null);
+      } else if (inicio && hoy < inicio) {
+        setMensajeCupon({ texto: "Esta promoción aún no está vigente.", tipo: "error" });
+        setDescuentoAplicado(null);
+        setCuponIdUsado(null);
+      } else {
+        setDescuentoAplicado(data);
+        setCuponIdUsado(null);
+        setMensajeCupon({ texto: "¡Promoción aplicada con éxito!", tipo: "exito" });
+      }
     }
     setCargandoCupon(false);
   };
@@ -252,7 +296,6 @@ export default function CajeroPage() {
       </header>
 
       <main className="flex-1 flex flex-col lg:flex-row">
-        {/* Columna izquierda: Banner de puntos + Menú */}
         <div className="flex-1 flex flex-col">
           <section className="bg-gradient-to-r from-stone-900 via-stone-800 to-stone-900 text-white p-4 sm:p-5 shadow-sm">
             <div className="max-w-3xl mx-auto">
@@ -319,7 +362,6 @@ export default function CajeroPage() {
           </section>
         </div>
 
-        {/* Columna derecha (o inferior en celular): Ticket y cobro */}
         <aside className="w-full lg:w-96 bg-white border-t lg:border-t-0 lg:border-l border-stone-200 flex flex-col shadow-xl z-10">
           <div className="p-5 border-b border-stone-100 bg-stone-50">
             <h2 className="font-bold text-stone-800 text-lg flex justify-between items-center">

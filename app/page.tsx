@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@supabase/supabase-js";
 import { Store, User, Lock, LogIn, AlertCircle } from "lucide-react";
 
-// Inicializamos Supabase
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
 const supabase = createClient(supabaseUrl, supabaseKey);
@@ -28,33 +27,33 @@ export default function LoginPage() {
     setErrorMensaje("");
     setCargando(true);
 
-    // Consultamos la tabla de usuarios en Supabase
-    const { data, error } = await supabase
-      .from("usuarios_mock")
-      .select("*")
-      .eq("correo", correo.trim())
-      .eq("password", password)
-      .single();
+    try {
+      const { data, error } = await supabase
+        .from("usuarios_mock")
+        .select("*")
+        .eq("correo", correo.trim())
+        .eq("password", password)
+        .single();
 
-    if (error || !data) {
-      setErrorMensaje("Credenciales incorrectas. Revisa el correo o la contraseña.");
+      if (error || !data) {
+        setErrorMensaje("Credenciales incorrectas. Revisa el correo o la contraseña.");
+        return;
+      }
+
+      localStorage.setItem(
+        "usuario_sesion",
+        JSON.stringify({ email: data.correo, rol: data.rol })
+      );
+
+      if (data.rol === "admin") {
+        router.push("/admin");
+      } else if (data.rol === "cajero") {
+        router.push("/cajero");
+      } else if (data.rol === "cliente") {
+        router.push("/cliente");
+      }
+    } finally {
       setCargando(false);
-      return;
-    }
-
-    // Guardamos la sesión para que /cliente reconozca el correo automáticamente
-    localStorage.setItem(
-      "usuario_sesion",
-      JSON.stringify({ email: data.correo, rol: data.rol })
-    );
-
-    // Redirección basada en el rol del usuario
-    if (data.rol === "admin") {
-      router.push("/admin");
-    } else if (data.rol === "cajero") {
-      router.push("/cajero");
-    } else if (data.rol === "cliente") {
-      router.push("/cliente");
     }
   };
 

@@ -17,6 +17,7 @@ type Cupon = {
     nombre: string;
     tipo: string;
     valor: number;
+    fecha_fin?: string | null;
   };
 };
 
@@ -24,6 +25,18 @@ type EstadoFidelidad = {
   puntos: number;
   cupon: { codigo: string; tipo: string; valor: number } | null;
 };
+
+const obtenerFechaLocalHoy = () => {
+  const ahora = new Date();
+  const year = ahora.getFullYear();
+  const month = String(ahora.getMonth() + 1).padStart(2, "0");
+  const day = String(ahora.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
+const normalizarFecha = (fecha?: string | null) => (fecha ? fecha.slice(0, 10) : null);
+
+const formatearFecha = (fecha: string) => fecha.split("-").reverse().join("/");
 
 export default function ClientePage() {
   const router = useRouter();
@@ -35,6 +48,7 @@ export default function ClientePage() {
   const [puntosMeta, setPuntosMeta] = useState<number>(50);
   const [estadoFidelidad, setEstadoFidelidad] = useState<EstadoFidelidad>({ puntos: 0, cupon: null });
   const [cargandoFidelidad, setCargandoFidelidad] = useState(false);
+  const [hoy, setHoy] = useState<string>("");
 
   const cargarFidelidad = async (id: string) => {
     if (!id.trim()) return;
@@ -58,7 +72,7 @@ export default function ClientePage() {
     if (!silencioso) setCargando(true);
     const { data, error } = await supabase
       .from("cupon")
-      .select("id, codigo, fecha_emision, promocion(nombre, tipo, valor)")
+      .select("id, codigo, fecha_emision, promocion(nombre, tipo, valor, fecha_fin)")
       .order("fecha_emision", { ascending: false });
 
     if (!error && data) {
@@ -69,6 +83,8 @@ export default function ClientePage() {
   };
 
   useEffect(() => {
+    setHoy(obtenerFechaLocalHoy());
+
     let correoSesion = "cliente@gmail.com";
     const sesion = localStorage.getItem("usuario_sesion");
     if (sesion) {
@@ -87,6 +103,13 @@ export default function ClientePage() {
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "cupon" },
+        () => {
+          cargarCupones(true);
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "promocion" },
         () => {
           cargarCupones(true);
         }
@@ -275,7 +298,6 @@ export default function ClientePage() {
         </button>
       </header>
 
-      {/* Banner de Puntos */}
       <section className="bg-gradient-to-r from-stone-900 via-stone-800 to-stone-900 text-white px-4 sm:px-6 py-6 shadow-md">
         <div className="max-w-5xl w-full mx-auto">
           <div className="bg-white/5 backdrop-blur-sm rounded-2xl p-5 border border-amber-500/20">
@@ -323,7 +345,6 @@ export default function ClientePage() {
       </section>
 
       <main className="flex-1 max-w-5xl w-full mx-auto p-4 sm:p-6 flex flex-col md:flex-row gap-6 sm:gap-8 mt-2">
-        {/* Panel Izquierdo */}
         <div className="w-full md:w-1/3 space-y-5">
           <div className="bg-white rounded-2xl shadow-sm border border-stone-200 p-5">
             <h3 className="text-base font-bold text-stone-900 mb-2">Mi Perfil</h3>
@@ -373,7 +394,6 @@ export default function ClientePage() {
           </div>
         </div>
 
-        {/* Panel Derecho */}
         <div className="w-full md:w-2/3">
           <div className="bg-white rounded-2xl shadow-sm border border-stone-200 overflow-hidden">
             <div className="p-5 sm:p-6 border-b border-stone-100 bg-stone-50/70 flex items-center gap-2">
@@ -389,50 +409,91 @@ export default function ClientePage() {
                   <p className="text-stone-500 font-medium">No tienes cupones disponibles en este momento.</p>
                 </div>
               ) : (
-                cupones.map((cupon) => (
-                  <div key={cupon.id} className="border border-stone-200 bg-white shadow-sm rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div className="flex-1">
-                      <span className="text-xs font-bold uppercase tracking-wider mb-1 block text-amber-700">
-                        {cupon.promocion?.nombre || "Cupón de Fidelidad"}
-                      </span>
-                      <p className="text-stone-700 text-sm font-medium">
-                        {cupon.promocion ? (
-                          <>
-                            Tienes un beneficio de{" "}
-                            <strong className="text-amber-700">
-                              {cupon.promocion.tipo === "porcentaje"
-                                ? `${cupon.promocion.valor}%`
-                                : `$${cupon.promocion.valor} MXN`}
-                            </strong>{" "}
-                            de descuento.
-                          </>
+                cupones.map((cupon) => {
+                  const fechaFin = normalizarFecha(cupon.promocion?.fecha_fin);
+                  const estaVencido = Boolean(hoy && fechaFin && hoy > fechaFin);
+
+                  return (
+                    <div
+                      key={cupon.id}
+                      className={`border rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                        estaVencido
+                          ? "border-stone-200 bg-stone-100/80 opacity-75"
+                          : "border-stone-200 bg-white shadow-sm"
+                      }`}
+                    >
+                      <div className="flex-1">
+                        <div className="flex items-center gap-2 flex-wrap mb-1">
+                          <span className={`text-xs font-bold uppercase tracking-wider ${estaVencido ? "text-stone-500" : "text-amber-700"}`}>
+                            {cupon.promocion?.nombre || "Cupón de Fidelidad"}
+                          </span>
+                          {estaVencido && (
+                            <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200">
+                              Vencido
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="text-stone-700 text-sm font-medium">
+                          {cupon.promocion ? (
+                            <>
+                              Tienes un beneficio de{" "}
+                              <strong className={estaVencido ? "text-stone-600" : "text-amber-700"}>
+                                {cupon.promocion.tipo === "porcentaje"
+                                  ? `${cupon.promocion.valor}%`
+                                  : `$${cupon.promocion.valor} MXN`}
+                              </strong>{" "}
+                              de descuento.
+                            </>
+                          ) : (
+                            <>
+                              ¡Felicidades! Has canjeado tus puntos por un descuento especial.
+                            </>
+                          )}{" "}
+                          {!estaVencido && "Muestra este QR en caja."}
+                        </p>
+
+                        {fechaFin && (
+                          <p className={`text-xs mt-1.5 font-medium ${estaVencido ? "text-rose-600" : "text-stone-500"}`}>
+                            {estaVencido
+                              ? `Venció el ${formatearFecha(fechaFin)}`
+                              : `Válido hasta: ${formatearFecha(fechaFin)}`}
+                          </p>
+                        )}
+
+                        <div
+                          className={`mt-3 inline-block border-2 border-dashed px-4 py-1.5 rounded-lg font-mono text-base sm:text-lg font-bold tracking-widest ${
+                            estaVencido
+                              ? "border-stone-300 bg-stone-200/70 text-stone-500 line-through"
+                              : "border-amber-300 bg-amber-50/60 text-stone-900"
+                          }`}
+                        >
+                          {cupon.codigo}
+                        </div>
+                      </div>
+
+                      <div className="flex justify-center shrink-0">
+                        {estaVencido ? (
+                          <div className="w-[113px] h-[113px] rounded-lg border border-dashed border-stone-300 bg-stone-200/60 flex items-center justify-center text-center p-2">
+                            <span className="text-xs font-semibold text-stone-500">Cupón vencido</span>
+                          </div>
                         ) : (
-                          <>
-                            ¡Felicidades! Has canjeado tus puntos por un descuento especial.
-                          </>
-                        )}{" "}
-                        Muestra este QR en caja.
-                      </p>
-                      <div className="mt-3 inline-block border-2 border-dashed border-amber-300 bg-amber-50/60 text-stone-900 px-4 py-1.5 rounded-lg font-mono text-base sm:text-lg font-bold tracking-widest">
-                        {cupon.codigo}
+                          <img
+                            src={`https://quickchart.io/qr?text=${encodeURIComponent(cupon.codigo)}&size=105`}
+                            alt={`QR del cupón ${cupon.codigo}`}
+                            className="rounded-lg border border-stone-200 bg-white p-1"
+                          />
+                        )}
+                      </div>
+
+                      <div className="flex flex-col gap-2 shrink-0">
+                        <button onClick={() => eliminarCupon(cupon.id)} className="flex items-center justify-center gap-2 text-rose-600 bg-rose-50 hover:bg-rose-100 text-sm font-semibold px-4 py-2.5 rounded-lg transition">
+                          <Trash2 className="h-4 w-4" /> Eliminar
+                        </button>
                       </div>
                     </div>
-
-                    <div className="flex justify-center shrink-0">
-                      <img
-                        src={`https://quickchart.io/qr?text=${encodeURIComponent(cupon.codigo)}&size=105`}
-                        alt={`QR del cupón ${cupon.codigo}`}
-                        className="rounded-lg border border-stone-200 bg-white p-1"
-                      />
-                    </div>
-
-                    <div className="flex flex-col gap-2 shrink-0">
-                      <button onClick={() => eliminarCupon(cupon.id)} className="flex items-center justify-center gap-2 text-rose-600 bg-rose-50 hover:bg-rose-100 text-sm font-semibold px-4 py-2.5 rounded-lg transition">
-                        <Trash2 className="h-4 w-4" /> Eliminar
-                      </button>
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
