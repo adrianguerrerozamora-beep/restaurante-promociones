@@ -17,7 +17,8 @@ import {
   Save,
   CheckCircle2,
   ShieldCheck,
-  LogOut
+  LogOut,
+  AlertCircle
 } from "lucide-react";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -34,10 +35,21 @@ type Promocion = {
   activa: boolean;
 };
 
+const obtenerFechaLocalHoy = () => {
+  const ahora = new Date();
+  const year = ahora.getFullYear();
+  const month = String(ahora.getMonth() + 1).padStart(2, "0");
+  const day = String(ahora.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
+const normalizarFecha = (fecha?: string | null) => (fecha ? fecha.slice(0, 10) : "");
+
 export default function PromocionesPage() {
   const router = useRouter();
   const [promociones, setPromociones] = useState<Promocion[]>([]);
   const [cargando, setCargando] = useState(true);
+  const [hoy, setHoy] = useState<string>("");
 
   const [puntosMeta, setPuntosMeta] = useState<number>(50);
   const [promoRetrasoId, setPromoRetrasoId] = useState<string>("");
@@ -50,43 +62,91 @@ export default function PromocionesPage() {
   const [mensajeConfig, setMensajeConfig] = useState("");
 
   const [modalAbierto, setModalAbierto] = useState(false);
+  const [errorModal, setErrorModal] = useState("");
   const [promoEditando, setPromoEditando] = useState<Partial<Promocion>>({
     tipo: "porcentaje",
     activa: true,
   });
 
-  const cargarDatos = async () => {
+  const esPromocionDisponible = (promo: Promocion, fechaHoy: string) => {
+    if (!promo.activa) return false;
+    const fin = normalizarFecha(promo.fecha_fin);
+    if (fechaHoy && fin && fechaHoy > fin) return false;
+    return true;
+  };
+
+  const cargarDatos = async (fechaActual?: string) => {
     setCargando(true);
+    const fechaRef = fechaActual ?? hoy;
 
     const [{ data: promosData, error: promosError }, { data: configData }] = await Promise.all([
       supabase.from("promocion").select("*").order("fecha_inicio", { ascending: false }),
       supabase.from("configuracion_sistema").select("*").eq("id", 1).maybeSingle(),
     ]);
 
+    const listaPromos: Promocion[] = promosData || [];
+
     if (promosError) console.error("Error al cargar:", promosError);
-    else setPromociones(promosData || []);
+    else setPromociones(listaPromos);
 
     if (configData) {
-      const retraso = configData.id_promocion_retraso || "";
-      const fidelidad = configData.id_promocion_fidelidad || "";
+      const promoRetraso = listaPromos.find((p) => p.id === configData.id_promocion_retraso);
+      const promoFidelidad = listaPromos.find((p) => p.id === configData.id_promocion_fidelidad);
+
+      const retrasoValido =
+        promoRetraso && esPromocionDisponible(promoRetraso, fechaRef) ? promoRetraso.id : "";
+      const fidelidadValida =
+        promoFidelidad && esPromocionDisponible(promoFidelidad, fechaRef) ? promoFidelidad.id : "";
+
       setPuntosMeta(configData.puntos_meta ?? 50);
-      setPromoRetrasoId(retraso);
-      setPromoFidelidadId(fidelidad);
-      setPromoRetrasoGuardadoId(retraso);
-      setPromoFidelidadGuardadoId(fidelidad);
+      setPromoRetrasoId(retrasoValido);
+      setPromoFidelidadId(fidelidadValida);
+      setPromoRetrasoGuardadoId(retrasoValido);
+      setPromoFidelidadGuardadoId(fidelidadValida);
     }
 
     setCargando(false);
   };
 
   useEffect(() => {
-    cargarDatos();
+    const fechaHoy = obtenerFechaLocalHoy();
+    setHoy(fechaHoy);
+    cargarDatos(fechaHoy);
   }, []);
+
+  const desvincularPromocionDeReglas = async (promoId: string) => {
+    const limpiarRetraso = promoRetrasoGuardadoId === promoId || promoRetrasoId === promoId;
+    const limpiarFidelidad = promoFidelidadGuardadoId === promoId || promoFidelidadId === promoId;
+
+    if (!limpiarRetraso && !limpiarFidelidad) return;
+
+    const cambios: Record<string, any> = {
+      actualizado_en: new Date().toISOString(),
+    };
+    if (limpiarRetraso) cambios.id_promocion_retraso = null;
+    if (limpiarFidelidad) cambios.id_promocion_fidelidad = null;
+
+    await supabase.from("configuracion_sistema").update(cambios).eq("id", 1);
+  };
 
   const guardarConfiguracion = async (e: React.FormEvent) => {
     e.preventDefault();
-    setGuardandoConfig(true);
     setMensajeConfig("");
+
+    const promoFidelidadSel = promociones.find((p) => p.id === promoFidelidadId);
+    const promoRetrasoSel = promociones.find((p) => p.id === promoRetrasoId);
+
+    if (promoFidelidadId && (!promoFidelidadSel || !esPromocionDisponible(promoFidelidadSel, hoy))) {
+      alert("No puedes asignar una promoción inactiva o vencida a Fidelidad.");
+      return;
+    }
+
+    if (promoRetrasoId && (!promoRetrasoSel || !esPromocionDisponible(promoRetrasoSel, hoy))) {
+      alert("No puedes asignar una promoción inactiva o vencida a Retraso.");
+      return;
+    }
+
+    setGuardandoConfig(true);
 
     const { error } = await supabase
       .from("configuracion_sistema")
@@ -113,13 +173,31 @@ export default function PromocionesPage() {
 
   const guardarPromocion = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorModal("");
+
+    const inicio = normalizarFecha(promoEditando.fecha_inicio);
+    const fin = normalizarFecha(promoEditando.fecha_fin);
+
+    if (hoy && fin && fin < hoy) {
+      setErrorModal("La fecha de fin no puede ser anterior al día de hoy.");
+      return;
+    }
+
+    if (inicio && fin && fin < inicio) {
+      setErrorModal("La fecha de fin no puede ser anterior a la fecha de inicio.");
+      return;
+    }
 
     if (promoEditando.id) {
       const { error } = await supabase
         .from("promocion")
         .update(promoEditando)
         .eq("id", promoEditando.id);
-      if (error) console.error("Error al actualizar:", error);
+      if (error) {
+        console.error("Error al actualizar:", error);
+      } else if (!promoEditando.activa) {
+        await desvincularPromocionDeReglas(promoEditando.id);
+      }
     } else {
       const { error } = await supabase.from("promocion").insert([promoEditando]);
       if (error) console.error("Error al crear:", error);
@@ -132,33 +210,57 @@ export default function PromocionesPage() {
   const eliminarPromocion = async (id: string) => {
     if (!window.confirm("¿Seguro que deseas eliminar esta promoción?")) return;
 
+    await desvincularPromocionDeReglas(id);
+
     const { error } = await supabase.from("promocion").delete().eq("id", id);
     if (error) console.error("Error al eliminar:", error);
     else cargarDatos();
   };
 
   const toggleActiva = async (promo: Promocion) => {
+    const nuevoEstado = !promo.activa;
+
     const { error } = await supabase
       .from("promocion")
-      .update({ activa: !promo.activa })
+      .update({ activa: nuevoEstado })
       .eq("id", promo.id);
 
-    if (error) console.error("Error al cambiar estado:", error);
-    else cargarDatos();
+    if (error) {
+      console.error("Error al cambiar estado:", error);
+    } else {
+      if (!nuevoEstado) {
+        await desvincularPromocionDeReglas(promo.id);
+      }
+      cargarDatos();
+    }
   };
 
   const abrirModalNuevo = () => {
+    setErrorModal("");
     setPromoEditando({ tipo: "porcentaje", activa: true, valor: 0 });
     setModalAbierto(true);
   };
 
   const abrirModalEditar = (promo: Promocion) => {
-    setPromoEditando(promo);
+    setErrorModal("");
+    setPromoEditando({
+      ...promo,
+      fecha_inicio: normalizarFecha(promo.fecha_inicio),
+      fecha_fin: normalizarFecha(promo.fecha_fin),
+    });
     setModalAbierto(true);
   };
 
   const activas = promociones.filter((p) => p.activa);
   const inactivas = promociones.filter((p) => !p.activa);
+  const todasOrdenadas = [...activas, ...inactivas];
+
+  const minFechaFin =
+    promoEditando.fecha_inicio && hoy
+      ? promoEditando.fecha_inicio > hoy
+        ? promoEditando.fecha_inicio
+        : hoy
+      : promoEditando.fecha_inicio || hoy;
 
   const formatearDescuento = (tipo: string, valor: number) => {
     if (tipo === "porcentaje") return `${valor}%`;
@@ -246,11 +348,16 @@ export default function PromocionesPage() {
                 className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm text-stone-900 focus:ring-2 focus:ring-amber-500 outline-none bg-white"
               >
                 <option value="">-- Automático (20% por defecto) --</option>
-                {activas.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.nombre} ({formatearDescuento(p.tipo, p.valor)})
-                  </option>
-                ))}
+                {todasOrdenadas.map((p) => {
+                  const vencida = Boolean(hoy && p.fecha_fin && hoy > normalizarFecha(p.fecha_fin));
+                  const noDisponible = !p.activa || vencida;
+                  const etiqueta = !p.activa ? " (Inactiva)" : vencida ? " (Vencida)" : "";
+                  return (
+                    <option key={p.id} value={p.id} disabled={noDisponible}>
+                      {p.nombre} ({formatearDescuento(p.tipo, p.valor)}){etiqueta}
+                    </option>
+                  );
+                })}
               </select>
             </div>
 
@@ -264,11 +371,16 @@ export default function PromocionesPage() {
                 className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm text-stone-900 focus:ring-2 focus:ring-amber-500 outline-none bg-white"
               >
                 <option value="">-- Primera promoción activa --</option>
-                {activas.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.nombre} ({formatearDescuento(p.tipo, p.valor)})
-                  </option>
-                ))}
+                {todasOrdenadas.map((p) => {
+                  const vencida = Boolean(hoy && p.fecha_fin && hoy > normalizarFecha(p.fecha_fin));
+                  const noDisponible = !p.activa || vencida;
+                  const etiqueta = !p.activa ? " (Inactiva)" : vencida ? " (Vencida)" : "";
+                  return (
+                    <option key={p.id} value={p.id} disabled={noDisponible}>
+                      {p.nombre} ({formatearDescuento(p.tipo, p.valor)}){etiqueta}
+                    </option>
+                  );
+                })}
               </select>
             </div>
 
@@ -307,18 +419,22 @@ export default function PromocionesPage() {
                   Activas ({activas.length})
                 </h3>
                 <ul className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
-                  {activas.map((p) => (
-                    <TarjetaPromocion
-                      key={p.id}
-                      promo={p}
-                      esRetraso={p.id === promoRetrasoGuardadoId}
-                      esFidelidad={p.id === promoFidelidadGuardadoId}
-                      onEdit={abrirModalEditar}
-                      onDelete={eliminarPromocion}
-                      onToggle={toggleActiva}
-                      format={formatearDescuento}
-                    />
-                  ))}
+                  {activas.map((p) => {
+                    const vencida = Boolean(hoy && p.fecha_fin && hoy > normalizarFecha(p.fecha_fin));
+                    return (
+                      <TarjetaPromocion
+                        key={p.id}
+                        promo={p}
+                        esRetraso={!vencida && p.id === promoRetrasoGuardadoId}
+                        esFidelidad={!vencida && p.id === promoFidelidadGuardadoId}
+                        esVencida={vencida}
+                        onEdit={abrirModalEditar}
+                        onDelete={eliminarPromocion}
+                        onToggle={toggleActiva}
+                        format={formatearDescuento}
+                      />
+                    );
+                  })}
                 </ul>
               </section>
             )}
@@ -329,18 +445,22 @@ export default function PromocionesPage() {
                   Inactivas ({inactivas.length})
                 </h3>
                 <ul className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
-                  {inactivas.map((p) => (
-                    <TarjetaPromocion
-                      key={p.id}
-                      promo={p}
-                      esRetraso={false}
-                      esFidelidad={false}
-                      onEdit={abrirModalEditar}
-                      onDelete={eliminarPromocion}
-                      onToggle={toggleActiva}
-                      format={formatearDescuento}
-                    />
-                  ))}
+                  {inactivas.map((p) => {
+                    const vencida = Boolean(hoy && p.fecha_fin && hoy > normalizarFecha(p.fecha_fin));
+                    return (
+                      <TarjetaPromocion
+                        key={p.id}
+                        promo={p}
+                        esRetraso={false}
+                        esFidelidad={false}
+                        esVencida={vencida}
+                        onEdit={abrirModalEditar}
+                        onDelete={eliminarPromocion}
+                        onToggle={toggleActiva}
+                        format={formatearDescuento}
+                      />
+                    );
+                  })}
                 </ul>
               </section>
             )}
@@ -369,7 +489,7 @@ export default function PromocionesPage() {
                       setPromoEditando({ ...promoEditando, nombre: e.target.value })
                     }
                     className="w-full border border-stone-300 rounded-lg p-2 text-stone-900 focus:ring-2 focus:ring-amber-500 outline-none bg-white"
-                    placeholder="Ej. 15% Buen Fin"
+                    placeholder="Ej. Recompensa Cliente Frecuente"
                   />
                 </div>
 
@@ -411,9 +531,10 @@ export default function PromocionesPage() {
                       required
                       type="date"
                       value={promoEditando.fecha_inicio || ""}
-                      onChange={(e) =>
-                        setPromoEditando({ ...promoEditando, fecha_inicio: e.target.value })
-                      }
+                      onChange={(e) => {
+                        setErrorModal("");
+                        setPromoEditando({ ...promoEditando, fecha_inicio: e.target.value });
+                      }}
                       className="w-full border border-stone-300 rounded-lg p-2 text-stone-900 bg-white outline-none"
                     />
                   </div>
@@ -424,14 +545,23 @@ export default function PromocionesPage() {
                     <input
                       required
                       type="date"
+                      min={minFechaFin || undefined}
                       value={promoEditando.fecha_fin || ""}
-                      onChange={(e) =>
-                        setPromoEditando({ ...promoEditando, fecha_fin: e.target.value })
-                      }
+                      onChange={(e) => {
+                        setErrorModal("");
+                        setPromoEditando({ ...promoEditando, fecha_fin: e.target.value });
+                      }}
                       className="w-full border border-stone-300 rounded-lg p-2 text-stone-900 bg-white outline-none"
                     />
                   </div>
                 </div>
+
+                {errorModal && (
+                  <div className="flex items-center gap-2 p-2.5 bg-rose-50 text-rose-700 text-xs font-medium rounded-lg border border-rose-200">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>{errorModal}</span>
+                  </div>
+                )}
 
                 <div className="flex items-center gap-2 mt-2">
                   <input
@@ -473,7 +603,16 @@ export default function PromocionesPage() {
 }
 
 /* --- COMPONENTE TARJETA --- */
-function TarjetaPromocion({ promo, esRetraso, esFidelidad, onEdit, onDelete, onToggle, format }: any) {
+function TarjetaPromocion({
+  promo,
+  esRetraso,
+  esFidelidad,
+  esVencida,
+  onEdit,
+  onDelete,
+  onToggle,
+  format,
+}: any) {
   const esPorcentaje = promo.tipo === "porcentaje";
   const Icono = esPorcentaje ? Percent : BadgeDollarSign;
 
@@ -502,7 +641,7 @@ function TarjetaPromocion({ promo, esRetraso, esFidelidad, onEdit, onDelete, onT
           </button>
         </div>
 
-        {(esRetraso || esFidelidad) && (
+        {(esRetraso || esFidelidad || esVencida) && (
           <div className="flex flex-wrap gap-1.5">
             {esFidelidad && (
               <span className="rounded-md bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">
@@ -512,6 +651,11 @@ function TarjetaPromocion({ promo, esRetraso, esFidelidad, onEdit, onDelete, onT
             {esRetraso && (
               <span className="rounded-md bg-stone-200 px-2 py-0.5 text-xs font-semibold text-stone-800">
                 Asignada a Retraso
+              </span>
+            )}
+            {esVencida && (
+              <span className="rounded-md bg-rose-100 px-2 py-0.5 text-xs font-semibold text-rose-700">
+                Vencida
               </span>
             )}
           </div>
